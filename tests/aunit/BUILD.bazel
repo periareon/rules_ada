@@ -1,0 +1,64 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//ada:defs.bzl", "ada_binary", "ada_library", "ada_test")
+
+ada_library(
+    name = "math",
+    srcs = [
+        "math.adb",
+        "math.ads",
+    ],
+)
+
+ada_library(
+    name = "math_tests",
+    srcs = [
+        "math_tests.adb",
+        "math_tests.ads",
+    ],
+    deps = [
+        ":math",
+        "//aunit",
+    ],
+)
+
+ada_test(
+    name = "aunit_test",
+    srcs = ["aunit_test.adb"],
+    deps = [
+        ":math_tests",
+        "//aunit",
+    ],
+)
+
+# A suite with a failing assertion: the runner must exit non-zero and report
+# the failing routine. Built as a binary so the expected failure does not fail
+# `bazel test //...` directly.
+ada_library(
+    name = "failing_tests",
+    srcs = [
+        "failing_tests.adb",
+        "failing_tests.ads",
+    ],
+    tags = ["manual"],
+    deps = [
+        ":math",
+        "//aunit",
+    ],
+)
+
+ada_binary(
+    name = "aunit_failing",
+    srcs = ["aunit_failing.adb"],
+    tags = ["manual"],
+    deps = [
+        ":failing_tests",
+        "//aunit",
+    ],
+)
+
+sh_test(
+    name = "aunit_failure_test",
+    srcs = ["aunit_failure_test.sh"],
+    args = ["$(rootpath :aunit_failing)"],
+    data = [":aunit_failing"],
+)

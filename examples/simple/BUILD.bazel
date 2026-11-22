@@ -19,3 +19,24 @@ ada_test(
     srcs = ["math_test.adb"],
     deps = [":math"],
 )
+
+ada_library(
+    name = "math_tests",
+    srcs = [
+        "math_tests.adb",
+        "math_tests.ads",
+    ],
+    deps = [
+        ":math",
+        "@rules_ada//aunit",
+    ],
+)
+
+ada_test(
+    name = "math_aunit_test",
+    srcs = ["math_aunit_test.adb"],
+    deps = [
+        ":math_tests",
+        "@rules_ada//aunit",
+    ],
+)

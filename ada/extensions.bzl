@@ -7,6 +7,7 @@ load(
     "gnat_toolchain_hub",
 )
 load("//ada/private:versions.bzl", "GNAT_VERSIONS")
+load("//ada/private/aunit:aunit.bzl", "aunit_repository")
 load("//ada/private/coverage/3rdparty/crates:crates.bzl", "crate_repositories")
 
 def _ada_impl(module_ctx):
@@ -15,7 +16,8 @@ def _ada_impl(module_ctx):
     For each (version, platform) pair in GNAT_VERSIONS, creates a
     gnat_repository that downloads the pre-built archive, then creates
     a hub repository with toolchain() targets constrained to the
-    appropriate execution platform.
+    appropriate execution platform. Also declares the AUnit source
+    repository behind `@rules_ada//aunit`.
 
     Args:
         module_ctx: The module extension context.
@@ -56,7 +58,9 @@ def _ada_impl(module_ctx):
         target_settings = target_settings,
     )
 
-    root_module_direct_deps = ["gnat_toolchains"]
+    aunit_repository(name = "aunit")
+
+    root_module_direct_deps = ["aunit", "gnat_toolchains"]
     root_module_direct_deps.extend([repo.repo for repo in crate_repositories()])
 
     return module_ctx.extension_metadata(
