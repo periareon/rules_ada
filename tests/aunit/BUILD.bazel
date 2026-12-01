@@ -1,5 +1,4 @@
-load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("//ada:defs.bzl", "ada_binary", "ada_library", "ada_test")
+load("//ada:defs.bzl", "ada_library", "ada_test")
 
 ada_library(
     name = "math",
@@ -30,35 +29,25 @@ ada_test(
     ],
 )
 
-# A suite with a failing assertion: the runner must exit non-zero and report
-# the failing routine. Built as a binary so the expected failure does not fail
-# `bazel test //...` directly.
+# A suite with a failing assertion: the test passes when AUnit records that
+# failure and its message.
 ada_library(
     name = "failing_tests",
     srcs = [
         "failing_tests.adb",
         "failing_tests.ads",
     ],
-    tags = ["manual"],
     deps = [
         ":math",
         "//aunit",
     ],
 )
 
-ada_binary(
-    name = "aunit_failing",
-    srcs = ["aunit_failing.adb"],
-    tags = ["manual"],
+ada_test(
+    name = "aunit_failure_test",
+    srcs = ["aunit_failure_test.adb"],
     deps = [
         ":failing_tests",
         "//aunit",
     ],
-)
-
-sh_test(
-    name = "aunit_failure_test",
-    srcs = ["aunit_failure_test.sh"],
-    args = ["$(rootpath :aunit_failing)"],
-    data = [":aunit_failing"],
 )
