@@ -1,5 +1,6 @@
 """# Ada module extensions"""
 
+load("//ada/private:local_toolchain_repo.bzl", "local_ada_toolchains")
 load(
     "//ada/private:toolchain_repo.bzl",
     "PLATFORM_TO_CONSTRAINTS",
@@ -68,4 +69,26 @@ def _ada_impl(module_ctx):
 ada = module_extension(
     doc = "Ada module extensions",
     implementation = _ada_impl,
+)
+
+def _ada_configure_impl(_module_ctx):
+    local_ada_toolchains(name = "local_config_ada_toolchains")
+
+ada_configure_extension = module_extension(
+    doc = """Creates `@local_config_ada_toolchains` around the GNAT installed on the host.
+
+The hermetic toolchains stay the default; register this one to build with the host's GNAT instead:
+
+```python
+ada_configure = use_extension("@rules_ada//ada:extensions.bzl", "ada_configure_extension")
+use_repo(ada_configure, "local_config_ada_toolchains")
+
+register_toolchains("@local_config_ada_toolchains//:all")
+```
+
+The gcc driver is found from the `gnatbind` on `PATH` (so a versioned GNAT such as Ubuntu's
+`gnatbind-14` gets `gcc-14`, not the default `gcc`), or set explicitly with the `ADA_GCC`
+environment variable. Only Linux hosts are supported for now.
+""",
+    implementation = _ada_configure_impl,
 )

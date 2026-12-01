@@ -32,6 +32,46 @@ recorded in
 A `config_setting` named `@rules_ada//ada/settings:version_<gcc version>`
 exists for each entry and can be used in `select()`.
 
+## Using the host's GNAT
+
+The hermetic toolchains are the default. To build with the GNAT installed on
+the machine instead, for example a distribution's `gnat` package, create the
+`@local_config_ada_toolchains` repository and register it from your root
+`MODULE.bazel`:
+
+```python
+ada_configure = use_extension("@rules_ada//ada:extensions.bzl", "ada_configure_extension")
+use_repo(ada_configure, "local_config_ada_toolchains")
+
+register_toolchains("@local_config_ada_toolchains//:all")
+```
+
+A root module's registrations come before `rules_ada`'s own, so this toolchain
+wins on the hosts it supports. Add `dev_dependency = True` to the
+`use_extension` and leave out `register_toolchains` to keep it opt-in per build
+with `--extra_toolchains=@local_config_ada_toolchains//:all`.
+
+The repository finds the gcc driver that has the Ada front end:
+
+1. `ADA_GCC`, if set: a path or a name on `PATH`.
+2. Otherwise the gcc matching the `gnatbind` on `PATH`. Distributions version
+   GNAT separately from the default compiler: on Ubuntu 26.04 `gnatbind` is
+   GNAT 14 while `gcc` is GCC 15, which has no Ada front end, so a
+   `gnatbind` that resolves to `x86_64-linux-gnu-gnatbind-14` selects
+   `x86_64-linux-gnu-gcc-14` (or `gcc-14`).
+3. Then `gcc` and `gnatgcc` on `PATH`.
+
+`gnatbind` and `gcov` are taken from beside the chosen gcc, and `gnatbind`
+must have the same major version, or the repository fails naming both. The
+runtime comes from the gcc's own `adalib`; where a distribution ships only the
+position-independent archives (`libgnat_pic.a`, as on Fedora) those are used.
+
+Unlike the hermetic toolchains, this one runs the host's compiler from its
+installation, so outputs depend on what is installed and are not reproducible
+across machines. The repository is re-created when `PATH` or `ADA_GCC`
+changes; after upgrading GNAT in place, run `bazel fetch --force
+--repo=@local_config_ada_toolchains`. Only Linux hosts are supported for now.
+
 ## The C/C++ toolchain
 
 Linking, archiving (when the GNAT archive ships no `ar`) and interop with

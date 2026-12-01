@@ -100,6 +100,43 @@ jobs:
         run: bazel $env:BAZEL_STARTUP_FLAGS test //...
         if: startswith(runner.os, 'Windows')
 
+  ci-local-gnat:
+    # The test suite against the distribution's GNAT through
+    # @local_config_ada_toolchains instead of the hermetic toolchains.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: bazel-contrib/setup-bazel@0.14.0
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}-local-gnat
+          repository-cache: true
+
+      - name: Install GNAT
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gnat
+
+      - name: Setup Bazelrc
+        run: |
+          echo "common --keep_going" >> ./user.bazelrc
+          echo "common --extra_toolchains=@local_config_ada_toolchains//:all" >> ./user.bazelrc
+
+      - name: Test
+        run: bazel ${BAZEL_STARTUP_FLAGS[@]} test //tests/...
+
+      - name: Coverage
+        run: |
+          bazel ${BAZEL_STARTUP_FLAGS[@]} coverage //tests/simple_test:test_assertions
+          grep -q 'SF:.*\.adb' bazel-out/_coverage/_coverage_report.dat
+
   ci-format:
     runs-on: ubuntu-24.04
     steps:
