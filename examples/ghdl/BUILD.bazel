@@ -1,0 +1,27 @@
+load("@rules_ada//ada:defs.bzl", "ada_test")
+
+# Spawns the `ghdl` binary built from the BCR module and checks that it runs
+# and prints its version. This is what keeps GHDL, the largest consumer of
+# these rules, building on every platform CI covers.
+ada_test(
+    name = "ghdl_version_test",
+    srcs = ["ghdl_version_test.adb"],
+    data = ["@ghdl"],
+    # GHDL's C runtime is written for GCC (POSIX headers, inline assembly,
+    # variable-length arrays) and Bazel's C/C++ toolchain on Windows is MSVC,
+    # which rejects it. Until the ghdl module compiles that code with a GCC,
+    # Windows is skipped rather than failing every wildcard build.
+    #
+    # Switching the C/C++ toolchain to MinGW is not an option today: rules_ada's
+    # helper tools are built with rules_rust, which links through the C/C++
+    # toolchain and has no `x86_64-pc-windows-gnu` toolchain because no
+    # platform constraint distinguishes the MSVC and MinGW ABIs. The proper fix
+    # starts with a Windows C runtime constraint in platforms_contrib, which
+    # would let rules_rust register a windows-gnu toolchain and let rules_ada
+    # declare that GNAT is on the MinGW side.
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = ["@rules_ada//ada/runfiles"],
+)
