@@ -119,6 +119,84 @@ def _failure_test_impl(ctx):
     asserts.expect_failure(env, ctx.attr.expected)
     return analysistest.end(env)
 
+# The sysroot declared by //tests/toolchain:fake_sysroot_cc_config.
+_FAKE_SYSROOT = "tests/toolchain/fake/sysroot"
+
+def _linker_driver_test_impl(ctx):
+    """Which driver links an Ada executable, and what the C/C++ toolchain adds.
+
+    Through the C/C++ toolchain the driver is its link tool, its link flags
+    (here the sysroot) are on the line and its files are inputs. Through the
+    Ada compiler none of that is.
+    """
+    env = analysistest.begin(ctx)
+    action = _link_action(env, "AdaLink")
+    if not action:
+        return analysistest.end(env)
+    argv = action.argv
+    driver = argv[argv.index("--") + 1] if "--" in argv else ""
+    args = _after_compiler(argv)
+    flags = [a for a in args if a.startswith("--sysroot=")]
+    inputs = [f.short_path for f in action.inputs.to_list() if f.short_path.startswith(_FAKE_SYSROOT + "/")]
+    if ctx.attr.cc_driver:
+        asserts.true(env, driver.endswith("fake/bin/cc"), "linked by the C/C++ toolchain's driver: %s" % driver)
+        asserts.equals(env, ["--sysroot=" + _FAKE_SYSROOT], flags, "the C/C++ toolchain's link flags: %s" % args)
+        asserts.equals(env, [_FAKE_SYSROOT + "/usr/lib/crt1.o"], inputs, "the C/C++ toolchain's files are inputs of the link")
+        asserts.true(env, args.index(flags[0]) > _index_of_suffix(args, "/libgcc.a") if flags else False, "after the runtime archives: %s" % args)
+    else:
+        asserts.true(env, driver.endswith("fake/bin/gcc"), "linked by the Ada compiler: %s" % driver)
+        asserts.equals(env, [], flags, "no C/C++ link flags: %s" % args)
+        asserts.equals(env, [], inputs, "no C/C++ toolchain files")
+
+    # The enabled static_libgcc feature passes its flag unless the C/C++
+    # toolchain links with compiler-rt.
+    asserts.equals(env, not ctx.attr.compiler_rt, "-static-libgcc" in args, "-static-libgcc: %s" % args)
+    asserts.equals(env, ctx.attr.compiler_rt, "-rtlib=compiler-rt" in args, "-rtlib=compiler-rt: %s" % args)
+    return analysistest.end(env)
+
+def _index_of_suffix(args, suffix):
+    for i, arg in enumerate(args):
+        if arg.endswith(suffix):
+            return i
+    return -1
+
+def _linker_driver_test(ada_toolchain, cc_toolchain = None, platform = None, expect_failure = False):
+    settings = {
+        "//command_line_option:extra_toolchains": ["//tests/toolchain:" + ada_toolchain] +
+                                                  (["//tests/toolchain:" + cc_toolchain] if cc_toolchain else []),
+    }
+    if platform:
+        settings["//command_line_option:platforms"] = [platform]
+    if expect_failure:
+        return analysistest.make(
+            _failure_test_impl,
+            attrs = {"expected": attr.string()},
+            config_settings = settings,
+            expect_failure = True,
+        )
+    return analysistest.make(
+        _linker_driver_test_impl,
+        attrs = {
+            "cc_driver": attr.bool(doc = "Whether the C/C++ toolchain's driver must do the link."),
+            "compiler_rt": attr.bool(doc = "Whether the C/C++ toolchain links with compiler-rt."),
+        },
+        config_settings = settings,
+    )
+
+_NO_CC_PLATFORM = str(Label("//tests/toolchain:no_cc_platform"))
+
+# Unset preference: the C/C++ toolchain's driver when there is one that can
+# link GNAT objects, the Ada compiler otherwise.
+prefers_cc_linker_test = _linker_driver_test("fake_elf", "fake_sysroot_cc")
+compiler_rt_linker_test = _linker_driver_test("fake_elf", "fake_compiler_rt_cc")
+msvc_falls_back_to_gnat_linker_test = _linker_driver_test("fake_elf", "fake_msvc_cc")
+no_cc_falls_back_to_gnat_linker_test = _linker_driver_test("fake_elf", platform = _NO_CC_PLATFORM)
+
+# Explicit preferences.
+gnat_linker_preference_test = _linker_driver_test("fake_elf_gnat", "fake_sysroot_cc")
+cc_linker_preference_test = _linker_driver_test("fake_elf_cc", "fake_sysroot_cc")
+cc_linker_preference_without_cc_test = _linker_driver_test("fake_elf_cc", platform = _NO_CC_PLATFORM, expect_failure = True)
+
 failure_test = analysistest.make(
     _failure_test_impl,
     expect_failure = True,
@@ -142,6 +220,16 @@ _FAILURES = {
     "bad_variable": "unknown variable",
 }
 
+# (name, test rule, whether the C/C++ toolchain's driver must do the link)
+_LINKER_DRIVER_TESTS = [
+    ("cc_linker_preference_test", cc_linker_preference_test, True),
+    ("compiler_rt_linker_test", compiler_rt_linker_test, True),
+    ("gnat_linker_preference_test", gnat_linker_preference_test, False),
+    ("msvc_falls_back_to_gnat_linker_test", msvc_falls_back_to_gnat_linker_test, False),
+    ("no_cc_falls_back_to_gnat_linker_test", no_cc_falls_back_to_gnat_linker_test, False),
+    ("prefers_cc_linker_test", prefers_cc_linker_test, True),
+]
+
 def toolchain_test_suite(name):
     """Instantiate the analysis tests.
 
@@ -164,6 +252,18 @@ def toolchain_test_suite(name):
         name = "windows_shared_library_test",
         target_under_test = ":fake_lib",
     )
+    for test_name, test, cc_driver in _LINKER_DRIVER_TESTS:
+        test(
+            name = test_name,
+            target_under_test = ":fake_elf_main",
+            cc_driver = cc_driver,
+            compiler_rt = test_name == "compiler_rt_linker_test",
+        )
+    cc_linker_preference_without_cc_test(
+        name = "cc_linker_preference_without_cc_test",
+        target_under_test = ":fake_elf_main",
+        expected = "needs a C/C++ toolchain",
+    )
     for target, expected in _FAILURES.items():
         failure_test(
             name = target + "_test",
@@ -178,5 +278,6 @@ def toolchain_test_suite(name):
             ":fake_link_test",
             ":windows_executable_test",
             ":windows_shared_library_test",
-        ] + [":" + target + "_test" for target in _FAILURES.keys()],
+            ":cc_linker_preference_without_cc_test",
+        ] + [":" + t[0] for t in _LINKER_DRIVER_TESTS] + [":" + target + "_test" for target in _FAILURES.keys()],
     )

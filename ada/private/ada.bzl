@@ -122,6 +122,75 @@ def _macos_deployment_target(cc):
             return argv[i + 1].split("-apple-macosx", 1)[1] or None
     return None
 
+# `cc_toolchain.compiler` values of toolchains that drive MSVC's link.exe,
+# which reads neither GNAT's (MinGW) objects nor its runtime archives.
+_MSVC_COMPILERS = ("msvc-cl", "clang-cl")
+
+def _cc_linker(ctx, ada_toolchain, cc, action):
+    """The CC toolchain's linker driver for an Ada link, if it is to be used.
+
+    Like rules_rust, the rules prefer to link through the C/C++ toolchain:
+    its driver, with the flags it gives every `cc_binary` or
+    `cc_shared_library`. An Ada executable is an ordinary link of objects
+    and the GNAT runtime archives, and going through the same driver makes
+    it agree with the C/C++ and Rust code it links on everything the
+    toolchain decides: the linker, the sysroot (so the C library and its
+    startup files), the C++ standard library and the hardening flags. The
+    Ada compiler's own driver knows none of that and links against the
+    build machine instead.
+
+    `ada_toolchain.linker_preference` decides: `gnat` never uses the CC
+    toolchain, `cc` requires it, and unset uses it when there is one that
+    can link GNAT objects (MSVC cannot).
+
+    Args:
+        ctx: rule context with the `cpp` fragment.
+        ada_toolchain: AdaToolchainInfo provider.
+        cc: struct from _cc_toolchain, or None.
+        action: str, `link_executable` or `link_shared_library`.
+
+    Returns:
+        struct(tool, flags, files) or None: the driver's path, the link
+        flags of the CC toolchain (including `--linkopt`) and the files
+        the driver needs. None means: link with the Ada compiler.
+    """
+    preference = ada_toolchain.linker_preference
+    if preference == "gnat":
+        return None
+    if not cc:
+        if preference == "cc":
+            fail("{}: `linker_preference = \"cc\"` on {} needs a C/C++ toolchain, and none is configured for this platform".format(
+                ctx.label,
+                ada_toolchain.label,
+            ))
+        return None
+    if not preference and cc.cc_toolchain.compiler in _MSVC_COMPILERS:
+        return None
+
+    shared = action == ACTIONS.link_shared_library
+    action_name = ACTION_NAMES.cpp_link_dynamic_library if shared else ACTION_NAMES.cpp_link_executable
+
+    # No output, libraries or rpaths: those stay with the Ada toolchain's
+    # args. What is left is what the CC toolchain adds to any link.
+    variables = cc_common.create_link_variables(
+        feature_configuration = cc.feature_configuration,
+        cc_toolchain = cc.cc_toolchain,
+        is_linking_dynamic_library = shared,
+        user_link_flags = ctx.fragments.cpp.linkopts,
+    )
+    return struct(
+        tool = cc_common.get_tool_for_action(
+            feature_configuration = cc.feature_configuration,
+            action_name = action_name,
+        ),
+        flags = cc_common.get_memory_inefficient_command_line(
+            feature_configuration = cc.feature_configuration,
+            action_name = action_name,
+            variables = variables,
+        ),
+        files = cc.cc_toolchain.all_files,
+    )
+
 def _coverage_link_flags(ada_toolchain, cc, coverage_enabled):
     """Coverage runtime flags for a link, empty unless coverage is on."""
     if not coverage_enabled:
@@ -688,6 +757,7 @@ def _ada_shared_library_impl(ctx):
             user_link_flags = ctx.attr.linkopts,
             coverage_link_flags = _coverage_link_flags(ada_toolchain, cc, coverage_enabled),
             macos_deployment_target = _macos_deployment_target(cc),
+            cc_linker = _cc_linker(ctx, ada_toolchain, cc, ACTIONS.link_shared_library),
             features = features,
             dynamic_runtime_libs = dynamic_runtime_libs,
             env = _cc_action_env(ctx, cc),
@@ -869,6 +939,7 @@ def _build_executable(ctx, is_test):
         link_deps_statically = ctx.attr.linkstatic,
         coverage_link_flags = _coverage_link_flags(ada_toolchain, cc, coverage_enabled),
         macos_deployment_target = _macos_deployment_target(cc),
+        cc_linker = _cc_linker(ctx, ada_toolchain, cc, ACTIONS.link_executable),
         features = features,
         dynamic_runtime_libs = dynamic_runtime_libs,
         env = _cc_action_env(ctx, cc),

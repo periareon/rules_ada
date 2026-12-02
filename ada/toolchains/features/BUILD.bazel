@@ -8,10 +8,13 @@ load("//ada/toolchains:defs.bzl", "LINK_ACTIONS", "ada_args", "ada_feature")
 
 package(default_visibility = ["//visibility:public"])
 
+# Not passed when the C/C++ toolchain's driver links with compiler-rt: there
+# is no libgcc to choose then and clang warns that the argument is unused.
 ada_args(
     name = "static_libgcc_flags",
     actions = LINK_ACTIONS,
     args = ["-static-libgcc"],
+    requires_true = "uses_libgcc",
     visibility = ["//visibility:private"],
 )
 

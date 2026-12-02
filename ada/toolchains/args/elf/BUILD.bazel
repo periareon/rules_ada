@@ -64,6 +64,7 @@ ada_args_list(
         ":soname",
         "//ada/toolchains/args:runtime_libraries",
         "//ada/toolchains/args:coverage_link_flags",
+        "//ada/toolchains/args:cc_link_flags",
         ":runtime_library_search_directories",
         "//ada/toolchains/args:output",
     ],

@@ -544,6 +544,28 @@ def _normalize_dep_link_flags(link_flags):
             result.append(flag)
     return result
 
+def _uses_libgcc(cc_link_flags):
+    """Whether the linker driver takes its compiler runtime from libgcc.
+
+    GNAT's own driver and GCC always do. Clang does unless the C/C++
+    toolchain selects compiler-rt, and then libgcc options such as
+    `-static-libgcc` mean nothing to it: it warns that the argument is
+    unused on every link.
+
+    Args:
+        cc_link_flags: list[str] link flags of the C/C++ toolchain, empty
+            when the Ada compiler links.
+
+    Returns:
+        bool: False when the flags select compiler-rt.
+    """
+    for i, flag in enumerate(cc_link_flags):
+        if flag in ("-rtlib=compiler-rt", "--rtlib=compiler-rt"):
+            return False
+        if flag in ("-rtlib", "--rtlib") and cc_link_flags[i + 1:i + 2] == ["compiler-rt"]:
+            return False
+    return True
+
 def _archive(
         *,
         actions,
@@ -672,15 +694,18 @@ def _link(
         link_deps_statically = True,
         coverage_link_flags = [],
         macos_deployment_target = None,
+        cc_linker = None,
         features = [],
         dynamic_runtime_libs = [],
         env = {},
         name):
     """Link an executable or shared library with the toolchain's args.
 
-    The rules contribute only the compiler and the variables below; which
-    flags appear, and in what order, is decided by `ada_toolchain.args` and
-    the arguments of the enabled features.
+    The rules contribute only the linker driver and the variables below;
+    which flags appear, and in what order, is decided by
+    `ada_toolchain.args` and the arguments of the enabled features. The
+    driver is the C/C++ toolchain's when `cc_linker` is given and the Ada
+    compiler otherwise.
 
     Args:
         actions: ctx.actions object.
@@ -695,6 +720,10 @@ def _link(
             (executables only; shared libraries always take PIC archives).
         coverage_link_flags: list[str] coverage runtime flags, empty when off.
         macos_deployment_target: str or None from the CC toolchain.
+        cc_linker: struct(tool, flags, files) or None. The CC toolchain's
+            linker driver, the flags it links with (the `cc_link_flags`
+            variable) and the files it needs; None links with the Ada
+            compiler.
         features: list[str] enabled feature names (see features.bzl).
         dynamic_runtime_libs: list[File] staged beside the output by
             `_stage_dynamic_runtime_libs`.
@@ -724,7 +753,9 @@ def _link(
                        [f for f in dep_inputs.extra_inputs if _is_dynamic_library(f)] + \
                        dynamic_deps
 
+    cc_link_flags = cc_linker.flags if cc_linker else []
     variables = {
+        "cc_link_flags": cc_link_flags,
         "coverage_link_flags": coverage_link_flags,
         "dep_link_flags": _normalize_dep_link_flags(dep_inputs.flags),
         "libraries_to_link": [
@@ -738,11 +769,12 @@ def _link(
         "runtime_libraries": ada_toolchain.static_runtime_lib,
         "runtime_library_search_directories": _runtime_library_search_directories(output, dynamic_deps),
         "user_link_flags": user_link_flags,
+        "uses_libgcc": _uses_libgcc(cc_link_flags),
     }
 
     args = _new_args(actions)
     args.add("--")
-    args.add(compiler)
+    args.add(cc_linker.tool if cc_linker else compiler)
     args.add_all(_toolchain_args(
         ada_toolchain,
         action,
@@ -761,7 +793,7 @@ def _link(
                 ada_toolchain.compiler_lib,
                 ada_toolchain.args_files,
                 ada_features.feature_files(ada_toolchain, features),
-            ],
+            ] + ([cc_linker.files] if cc_linker else []),
         ),
         outputs = [output],
         env = env,

@@ -63,6 +63,7 @@ def _ada_toolchain_impl(ctx):
         args_files = depset(transitive = [t[AdaArgsListInfo].files for t in ctx.attr.args]),
         known_features = known_features,
         enabled_features = enabled_features,
+        linker_preference = ctx.attr.linker_preference,
         artifact_name_patterns = artifact_name_patterns,
         process_wrapper = ctx.executable._process_wrapper,
         target_triple = ctx.attr.target_triple,
@@ -201,6 +202,14 @@ the shipped link lines, features and `dynamic_runtime_lib`.
                   "emitted after `args`, in this order. `@rules_ada//ada/toolchains/features:static_libgcc` " +
                   "is the one the rules themselves know.",
             providers = [AdaFeatureInfo],
+        ),
+        "linker_preference": attr.string(
+            doc = "Which driver links executables and shared libraries. `cc` uses the C/C++ toolchain's " +
+                  "linker driver and its link flags, so Ada, C/C++ and Rust code in one binary agree on " +
+                  "the linker, sysroot and C/C++ runtime; it is an error if no C/C++ toolchain is " +
+                  "configured. `gnat` always uses `compiler`. Unset prefers the C/C++ toolchain and falls " +
+                  "back to `compiler` when there is none or it is MSVC, which cannot link GNAT objects.",
+            values = ["", "cc", "gnat"],
         ),
         "static_runtime_lib": attr.label_list(
             doc = "Runtime archives linked, in this order, after the dependency libraries into every " +
