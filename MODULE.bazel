@@ -26,6 +26,11 @@ register_toolchains(
     "@gnat_toolchains//:all",
 )
 
+# Tests run against the host's GNAT with
+# `--extra_toolchains=@local_config_ada_toolchains//:all`.
+ada_configure = use_extension("//ada:extensions.bzl", "ada_configure_extension", dev_dependency = True)
+use_repo(ada_configure, "local_config_ada_toolchains")
+
 bazel_dep(name = "rules_rust_mdbook", version = "0.75.0", dev_dependency = True)
 bazel_dep(name = "rules_shell", version = "0.7.1", dev_dependency = True)
 bazel_dep(name = "rules_venv", version = "0.18.0", dev_dependency = True)
