@@ -49,6 +49,7 @@ def _ada_toolchain_info_init(
         gcov,
         known_features,
         label,
+        linker_preference,
         process_wrapper,
         static_runtime_lib,
         target_triple):
@@ -76,6 +77,7 @@ def _ada_toolchain_info_init(
         "gcov": gcov,
         "known_features": known_features,
         "label": label,
+        "linker_preference": linker_preference,
         "process_wrapper": process_wrapper,
         "static_runtime_lib": static_runtime_lib,
         "target_triple": target_triple,
@@ -100,6 +102,7 @@ AdaToolchainInfo, _new_ada_toolchain_info = provider(
         "gcov": "File: The gcov executable for coverage, or None.",
         "known_features": "tuple[AdaFeatureInfo]: Features the toolchain understands, in the order their arguments are emitted.",
         "label": "Label: The label of the toolchain target.",
+        "linker_preference": "str: Which driver links executables and shared libraries: `cc` (the C/C++ toolchain's), `gnat` (the Ada compiler) or empty to prefer the C/C++ toolchain when one that can link GNAT objects is configured.",
         "process_wrapper": "File: The process wrapper executable for build actions.",
         "static_runtime_lib": "list[File]: Runtime archives in link order (libgnarl.a, libgnat.a, libgcc.a, ...), linked into executables and Windows shared libraries after the dependency libraries.",
         "target_triple": "str: GCC target triple (e.g., 'aarch64-apple-darwin24.6.0', 'x86_64-pc-linux-gnu'). Informational; no rule behaviour depends on it.",

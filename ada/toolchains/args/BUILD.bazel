@@ -108,6 +108,18 @@ ada_args(
     requires_not_none = "runtime_libraries",
 )
 
+# What the C/C++ toolchain adds to every link of its own (sysroot, linker
+# selection, hardening, its default libraries, `--linkopt`), set when its
+# driver does the link; see `ada_toolchain.linker_preference`. After the
+# runtime archives, where `cc_binary` has them too: the default libraries
+# (`-lstdc++ -lm`) must follow what refers to them.
+ada_args(
+    name = "cc_link_flags",
+    actions = LINK_ACTIONS,
+    args = ["{cc_link_flags}"],
+    requires_not_none = "cc_link_flags",
+)
+
 ada_args(
     name = "coverage_link_flags",
     actions = LINK_ACTIONS,

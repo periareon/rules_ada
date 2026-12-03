@@ -48,6 +48,7 @@ ada_toolchain(
     args = [{args}],
     known_features = ["@rules_ada//ada/toolchains/features:static_libgcc"],
     enabled_features = [{enabled_features}],
+    linker_preference = "{linker_preference}",
     artifact_name_patterns = {{{artifact_name_patterns}}},
     target_triple = "{target_triple}",
     visibility = ["//visibility:public"],
@@ -164,6 +165,14 @@ def _gnat_repository_impl(repository_ctx):
     # feature and, on macOS, gets the dylib staged next to it.
     enabled_features = ["@rules_ada//ada/toolchains/features:static_libgcc"]
 
+    # gnatlink always links with GNAT's own driver. On Linux that driver
+    # takes the C library, its startup files and the linker from the build
+    # machine, whatever the C/C++ and Rust code in the same binary was built
+    # against, so the hermetic toolchains leave the choice open: the link
+    # goes through the C/C++ toolchain's driver when one is configured and
+    # through GNAT's otherwise.
+    linker_preference = ""
+
     # The link line comes from the arg sets rules_ada ships per platform
     # family; see ada/toolchains/args/*/BUILD.bazel for what each flag does.
     if "linux" in platform:
@@ -183,8 +192,18 @@ def _gnat_repository_impl(repository_ctx):
         ]
         if repository_ctx.path("lib/libgcc_s.1.1.dylib").exists:
             dynamic_runtime_lib.append("lib/libgcc_s.1.1.dylib")
+
+        # GNAT's driver already links with Apple's ld against the SDK of
+        # the C/C++ toolchain (sysroot_from_env), so there is nothing to
+        # disagree about, and nodefaultrpaths is a GCC option.
+        linker_preference = "gnat"
     elif "windows" in platform:
         args = ["@rules_ada//ada/toolchains/args/windows:link_line"]
+
+        # GNAT is a MinGW compiler and Bazel's C/C++ toolchain on Windows
+        # is MSVC, whose linker reads neither GNAT's objects nor its
+        # runtime archives.
+        linker_preference = "gnat"
         artifact_name_patterns = {
             "executable": "%{name}.exe",
             "shared_library": "%{name}.dll",
@@ -203,6 +222,7 @@ def _gnat_repository_impl(repository_ctx):
         dynamic_runtime_lib = _quoted(dynamic_runtime_lib),
         args = _quoted(args),
         enabled_features = _quoted(enabled_features),
+        linker_preference = linker_preference,
         artifact_name_patterns = ", ".join(['"%s": "%s"' % kv for kv in artifact_name_patterns.items()]),
         target_triple = rt.target_triple,
     ))

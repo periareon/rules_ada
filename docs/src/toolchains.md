@@ -34,20 +34,78 @@ exists for each entry and can be used in `select()`.
 
 ## The C/C++ toolchain
 
-Linking, archiving (when the GNAT archive ships no `ar`) and interop with
-`cc_*` targets use the C/C++ toolchain registered by `rules_cc`. On macOS the
-Apple toolchain from `apple_support` must be registered before the default
-one, so add it to your own `MODULE.bazel` ahead of any `bazel_dep` on
-`rules_cc`:
+The rules work without a C/C++ toolchain and prefer one when it is there,
+the way `rules_rust` does. When `rules_cc` resolves a toolchain for the
+platform it is used for:
+
+- linking. Executables and shared libraries are linked by the C/C++
+  toolchain's linker driver with the flags it gives every `cc_binary`, so
+  Ada, C/C++ and Rust code in one binary agree on the linker, the sysroot
+  and the C++ runtime. See [The linker driver](#the-linker-driver).
+- archiving, when the GNAT archive ships no `ar` (macOS).
+- interop with `cc_*` targets through `CcInfo`.
+- the action environment and deployment target on macOS.
+
+Without one, GNAT's own driver links and its `ar` archives.
+
+On macOS the Apple toolchain from `apple_support` must be registered before
+the default one, so add it to your own `MODULE.bazel` ahead of any
+`bazel_dep` on `rules_cc`:
 
 ```python
 bazel_dep(name = "apple_support", version = "2.5.4")
 ```
 
+## The linker driver
+
+An Ada executable is an ordinary link: the objects, the binder's object and
+the GNAT runtime archives, all named by path. Nothing in it needs GNAT's
+driver, and GNAT's driver knows nothing about the rest of the build. On
+Linux it takes `crt1.o`, `libc.so` and the linker from the build machine,
+whatever the C/C++ and Rust code in the same binary was built against. With
+a hermetic C/C++ toolchain (toolchains_llvm with a sysroot, say) that gave
+a binary whose C parts targeted the sysroot's glibc and whose Ada link
+pulled in the host's, or no link at all on a machine without C development
+files.
+
+`ada_toolchain.linker_preference` picks the driver:
+
+| Value | Driver |
+| --- | --- |
+| unset | The C/C++ toolchain's when one is configured and it can link GNAT objects, otherwise `compiler`. MSVC cannot (GNAT on Windows is a MinGW compiler), so `msvc-cl` and `clang-cl` toolchains fall back. |
+| `cc` | The C/C++ toolchain's; an error when none is configured. |
+| `gnat` | Always `compiler`. |
+
+Through the C/C++ toolchain the command is its link tool (`gcc`, `clang`,
+a wrapper) followed by the same `args` expansion as ever. The toolchain's
+own link flags arrive in the `cc_link_flags` variable: the sysroot, the
+linker selection (`-fuse-ld=lld`), hardening flags, its default libraries
+and anything from `--linkopt`. The shipped link lines place them after the
+runtime archives, and the toolchain's files become inputs of the link. The
+link line itself (objects, `-soname`, rpaths, `-o`) stays with the Ada
+toolchain's `args`.
+
+The hermetic Linux toolchains leave the preference unset. The macOS ones
+set `gnat`: GNAT's driver already links with Apple's `ld` against the SDK
+of the C/C++ toolchain, so there is nothing to disagree about. The Windows
+one sets `gnat` because Bazel's C/C++ toolchain there is MSVC.
+
+A binary is then as independent of the build machine as the C/C++
+toolchain makes it. With Bazel's auto-configured toolchain the link uses the
+host's compiler driver and C library, like every `cc_binary` in the same
+build; with a hermetic one it uses none of the host.
+
+The static GNAT runtime is linked against whatever C library the C/C++
+toolchain brings, so it must not need a newer one. hermetic-gnat keeps
+`libgnat.a` and `libgnarl.a` to functions glibc 2.17 already had and checks
+that for every archive. The 2026.09.30 release predates the check: its
+`libgnat.a` refers to `fcntl64`, and a link against a sysroot older than
+glibc 2.28 fails with `undefined symbol: fcntl64`.
+
 ## Link lines
 
-Every link command is the compiler followed by the expansion of the
-toolchain's `args`: [`ada_args`](./ada_args.md) targets whose templates
+Every link command is the [linker driver](#the-linker-driver) followed by
+the expansion of the toolchain's `args`: [`ada_args`](./ada_args.md) targets whose templates
 reference the variables of the action, in the order the toolchain lists
 them, then the arguments of enabled [features](#features) in `known_features`
 order. The rules add nothing on their own, not even `-o`, so a toolchain has
@@ -64,7 +122,8 @@ toolchains use and a custom toolchain can reuse, extend or replace:
 
 The building blocks live in `@rules_ada//ada/toolchains/args` (`objects`,
 `gnu_libraries_to_link`, `darwin_libraries_to_link`, `dep_link_flags`,
-`user_link_flags`, `runtime_libraries`, `coverage_link_flags`, `output`, ...).
+`user_link_flags`, `runtime_libraries`, `cc_link_flags`,
+`coverage_link_flags`, `output`, ...).
 The two link actions, `link_executable` and `link_shared_library`, expose
 these variables:
 
@@ -77,9 +136,11 @@ these variables:
 | `dep_link_flags` | list of string | `linkopts` contributed by dependencies; bare MSVC `name.lib` entries arrive as `-lname`. |
 | `user_link_flags` | list of string | The target's own `linkopts`, verbatim. |
 | `runtime_libraries` | list of File | The toolchain's `static_runtime_lib`, in order. |
+| `cc_link_flags` | list of string | The link flags of the C/C++ toolchain (sysroot, linker selection, default libraries, `--linkopt`); empty when the Ada compiler is the linker driver. |
 | `coverage_link_flags` | list of string | `libgcov.a` and the C/C++ coverage runtime; empty unless coverage is on. |
 | `runtime_library_search_directories` | list of string | Directories, relative to the output, holding its shared dependencies and staged runtime libraries, for both the `bazel-bin` and runfiles layouts; `.` for its own directory. Executables list their shared dependencies; shared libraries only their staged runtime libraries. |
 | `macos_deployment_target` | optional string | The C/C++ toolchain's Apple deployment target, when it declares one. |
+| `uses_libgcc` | bool | Whether the linker driver takes its compiler runtime from libgcc: true unless the C/C++ toolchain's link flags select `-rtlib=compiler-rt`. |
 
 A template is a plain string with `{name}` or `{name.field}` placeholders. An
 argument that is exactly `{name}` for a list expands to one argument per
@@ -105,7 +166,7 @@ the C/C++ toolchain.
 
 | Feature | Effect |
 | --- | --- |
-| `static_libgcc` (`@rules_ada//ada/toolchains/features:static_libgcc`) | Passes `-static-libgcc` to every link. While it is disabled the rules stage the toolchain's `dynamic_runtime_lib` beside the output. Enabled by default by every hermetic toolchain. |
+| `static_libgcc` (`@rules_ada//ada/toolchains/features:static_libgcc`) | Passes `-static-libgcc` to every link, except through a C/C++ toolchain that links with compiler-rt, where there is no libgcc to choose. While it is disabled the rules stage the toolchain's `dynamic_runtime_lib` beside the output. Enabled by default by every hermetic toolchain. |
 | `static_linking_mode`, `dynamic_linking_mode` | Derived from `linkstatic` and `--dynamic_mode` exactly as `cc_binary` does and requested for forward compatibility. No shipped argument depends on them yet: the hermetic GNAT runtime is static only. |
 
 `linkopts` are passed through verbatim and never inspected; a target that
@@ -130,6 +191,7 @@ every one of them reversible for a custom toolchain or a target.
 | Driver rpaths on macOS | absolute paths to the toolchain's `lib/` directories | `-nodefaultrpaths`, rpaths only relative to the output | Absolute paths are neither reproducible nor relocatable. |
 | Binder-generated linker options | taken from the binder output, including absolute paths | scrubbed; the toolchain's args list the runtime libraries explicitly | Reproducibility. |
 | Deployment target on macOS | the driver's default (the release GNAT was built on) | the C/C++ toolchain's `-mmacosx-version-min` | Keeps Ada and C/C++ objects consistent and silences linker warnings; drop `darwin:macos_deployment_target` to get gnatlink's behaviour. |
+| Linker driver on Linux | GNAT's `gcc`, against the build machine's C library | the C/C++ toolchain's driver and link flags when one is configured | One linker, sysroot and C++ runtime for everything in the binary, and no dependency on the build machine beyond what the C/C++ toolchain has. `linker_preference = "gnat"` restores gnatlink's behaviour. |
 
 ## Linking on macOS
 
@@ -226,6 +288,10 @@ toolchain(
 )
 ```
 
+With `linker_preference` unset this toolchain links through the C/C++
+toolchain's driver when there is one; set `linker_preference = "gnat"` to
+always link with `@gnat//:bin/gcc`.
+
 GNU ld scans archives once, so `libgnarl.a` (which references `libgnat.a`)
 must come first, as in `gnatlink`'s own `-lgnarl -lgnat`. Coverage builds look
 for `libgcov.a` next to the listed `libgcc.a`. Anything the shipped link line
@@ -259,6 +325,18 @@ Output file names follow `artifact_name_patterns`; a Windows toolchain sets
 `dynamic_runtime_lib` is staged and carried in runfiles like on any other
 platform, but Windows has no rpath: it is only found if its directory is on
 `PATH`.
+
+### Migrating from 0.3.x
+
+- Executables and shared libraries are linked by the C/C++ toolchain's
+  driver when one is configured (not on the hermetic macOS and Windows
+  toolchains). A custom toolchain that depends on GNAT's driver, for
+  options only GCC understands or libraries only it finds, sets
+  `linker_preference = "gnat"`.
+- A custom link line assembled from the building blocks, rather than a
+  shipped `link_line`, adds `@rules_ada//ada/toolchains/args:cc_link_flags`
+  after its runtime archives, or the C/C++ toolchain's sysroot and linker
+  selection are dropped.
 
 ### Migrating from 0.2.x
 

@@ -60,6 +60,7 @@ _LIBRARY_TO_LINK = types.struct(
 
 # Variables the rules provide to the link actions, by name.
 LINK_VARIABLES = {
+    "cc_link_flags": types.list(types.string),
     "coverage_link_flags": types.list(types.string),
     "dep_link_flags": types.list(types.string),
     "libraries_to_link": types.list(_LIBRARY_TO_LINK),
@@ -70,6 +71,7 @@ LINK_VARIABLES = {
     "runtime_libraries": types.list(types.file),
     "runtime_library_search_directories": types.list(types.string),
     "user_link_flags": types.list(types.string),
+    "uses_libgcc": types.bool,
 }
 
 # Variables available per action. Compile, bind and archive accept literal

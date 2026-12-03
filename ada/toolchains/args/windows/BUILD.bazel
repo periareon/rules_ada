@@ -20,6 +20,7 @@ ada_args_list(
         "//ada/toolchains/args:runtime_libraries",
         "//ada/toolchains/args:shared_library_runtime_libraries",
         "//ada/toolchains/args:coverage_link_flags",
+        "//ada/toolchains/args:cc_link_flags",
         "//ada/toolchains/args:output",
     ],
 )
