@@ -233,16 +233,66 @@ recorded in
 A <code>config_setting</code> named <code>@rules_ada//ada/settings:version_&lt;gcc version&gt;</code>
 exists for each entry and can be used in <code>select()</code>.</p>
 <h2 id="the-cc-toolchain"><a class="header" href="#the-cc-toolchain">The C/C++ toolchain</a></h2>
-<p>Linking, archiving (when the GNAT archive ships no <code>ar</code>) and interop with
-<code>cc_*</code> targets use the C/C++ toolchain registered by <code>rules_cc</code>. On macOS the
-Apple toolchain from <code>apple_support</code> must be registered before the default
-one, so add it to your own <code>MODULE.bazel</code> ahead of any <code>bazel_dep</code> on
-<code>rules_cc</code>:</p>
+<p>The rules work without a C/C++ toolchain and prefer one when it is there,
+the way <code>rules_rust</code> does. When <code>rules_cc</code> resolves a toolchain for the
+platform it is used for:</p>
+<ul>
+<li>linking. Executables and shared libraries are linked by the C/C++
+toolchain's linker driver with the flags it gives every <code>cc_binary</code>, so
+Ada, C/C++ and Rust code in one binary agree on the linker, the sysroot
+and the C++ runtime. See <a href="toolchains.html#the-linker-driver">The linker driver</a>.</li>
+<li>archiving, when the GNAT archive ships no <code>ar</code> (macOS).</li>
+<li>interop with <code>cc_*</code> targets through <code>CcInfo</code>.</li>
+<li>the action environment and deployment target on macOS.</li>
+</ul>
+<p>Without one, GNAT's own driver links and its <code>ar</code> archives.</p>
+<p>On macOS the Apple toolchain from <code>apple_support</code> must be registered before
+the default one, so add it to your own <code>MODULE.bazel</code> ahead of any
+<code>bazel_dep</code> on <code>rules_cc</code>:</p>
 <pre><code class="language-python">bazel_dep(name = "apple_support", version = "2.5.4")
 </code></pre>
+<h2 id="the-linker-driver"><a class="header" href="#the-linker-driver">The linker driver</a></h2>
+<p>An Ada executable is an ordinary link: the objects, the binder's object and
+the GNAT runtime archives, all named by path. Nothing in it needs GNAT's
+driver, and GNAT's driver knows nothing about the rest of the build. On
+Linux it takes <code>crt1.o</code>, <code>libc.so</code> and the linker from the build machine,
+whatever the C/C++ and Rust code in the same binary was built against. With
+a hermetic C/C++ toolchain (toolchains_llvm with a sysroot, say) that gave
+a binary whose C parts targeted the sysroot's glibc and whose Ada link
+pulled in the host's, or no link at all on a machine without C development
+files.</p>
+<p><code>ada_toolchain.linker_preference</code> picks the driver:</p>
+<div class="table-wrapper"><table><thead><tr><th>Value</th><th>Driver</th></tr></thead><tbody>
+<tr><td>unset</td><td>The C/C++ toolchain's when one is configured and it can link GNAT objects, otherwise <code>compiler</code>. MSVC cannot (GNAT on Windows is a MinGW compiler), so <code>msvc-cl</code> and <code>clang-cl</code> toolchains fall back.</td></tr>
+<tr><td><code>cc</code></td><td>The C/C++ toolchain's; an error when none is configured.</td></tr>
+<tr><td><code>gnat</code></td><td>Always <code>compiler</code>.</td></tr>
+</tbody></table>
+</div>
+<p>Through the C/C++ toolchain the command is its link tool (<code>gcc</code>, <code>clang</code>,
+a wrapper) followed by the same <code>args</code> expansion as ever. The toolchain's
+own link flags arrive in the <code>cc_link_flags</code> variable: the sysroot, the
+linker selection (<code>-fuse-ld=lld</code>), hardening flags, its default libraries
+and anything from <code>--linkopt</code>. The shipped link lines place them after the
+runtime archives, and the toolchain's files become inputs of the link. The
+link line itself (objects, <code>-soname</code>, rpaths, <code>-o</code>) stays with the Ada
+toolchain's <code>args</code>.</p>
+<p>The hermetic Linux toolchains leave the preference unset. The macOS ones
+set <code>gnat</code>: GNAT's driver already links with Apple's <code>ld</code> against the SDK
+of the C/C++ toolchain, so there is nothing to disagree about. The Windows
+one sets <code>gnat</code> because Bazel's C/C++ toolchain there is MSVC.</p>
+<p>A binary is then as independent of the build machine as the C/C++
+toolchain makes it. With Bazel's auto-configured toolchain the link uses the
+host's compiler driver and C library, like every <code>cc_binary</code> in the same
+build; with a hermetic one it uses none of the host.</p>
+<p>The static GNAT runtime is linked against whatever C library the C/C++
+toolchain brings, so it must not need a newer one. hermetic-gnat keeps
+<code>libgnat.a</code> and <code>libgnarl.a</code> to functions glibc 2.17 already had and checks
+that for every archive. The 2026.09.30 release predates the check: its
+<code>libgnat.a</code> refers to <code>fcntl64</code>, and a link against a sysroot older than
+glibc 2.28 fails with <code>undefined symbol: fcntl64</code>.</p>
 <h2 id="link-lines"><a class="header" href="#link-lines">Link lines</a></h2>
-<p>Every link command is the compiler followed by the expansion of the
-toolchain's <code>args</code>: <a href="./ada_args.html"><code>ada_args</code></a> targets whose templates
+<p>Every link command is the <a href="toolchains.html#the-linker-driver">linker driver</a> followed by
+the expansion of the toolchain's <code>args</code>: <a href="./ada_args.html"><code>ada_args</code></a> targets whose templates
 reference the variables of the action, in the order the toolchain lists
 them, then the arguments of enabled <a href="toolchains.html#features">features</a> in <code>known_features</code>
 order. The rules add nothing on their own, not even <code>-o</code>, so a toolchain has
@@ -257,7 +307,8 @@ toolchains use and a custom toolchain can reuse, extend or replace:</p>
 </div>
 <p>The building blocks live in <code>@rules_ada//ada/toolchains/args</code> (<code>objects</code>,
 <code>gnu_libraries_to_link</code>, <code>darwin_libraries_to_link</code>, <code>dep_link_flags</code>,
-<code>user_link_flags</code>, <code>runtime_libraries</code>, <code>coverage_link_flags</code>, <code>output</code>, ...).
+<code>user_link_flags</code>, <code>runtime_libraries</code>, <code>cc_link_flags</code>,
+<code>coverage_link_flags</code>, <code>output</code>, ...).
 The two link actions, <code>link_executable</code> and <code>link_shared_library</code>, expose
 these variables:</p>
 <div class="table-wrapper"><table><thead><tr><th>Variable</th><th>Type</th><th>Meaning</th></tr></thead><tbody>
@@ -268,9 +319,11 @@ these variables:</p>
 <tr><td><code>dep_link_flags</code></td><td>list of string</td><td><code>linkopts</code> contributed by dependencies; bare MSVC <code>name.lib</code> entries arrive as <code>-lname</code>.</td></tr>
 <tr><td><code>user_link_flags</code></td><td>list of string</td><td>The target's own <code>linkopts</code>, verbatim.</td></tr>
 <tr><td><code>runtime_libraries</code></td><td>list of File</td><td>The toolchain's <code>static_runtime_lib</code>, in order.</td></tr>
+<tr><td><code>cc_link_flags</code></td><td>list of string</td><td>The link flags of the C/C++ toolchain (sysroot, linker selection, default libraries, <code>--linkopt</code>); empty when the Ada compiler is the linker driver.</td></tr>
 <tr><td><code>coverage_link_flags</code></td><td>list of string</td><td><code>libgcov.a</code> and the C/C++ coverage runtime; empty unless coverage is on.</td></tr>
 <tr><td><code>runtime_library_search_directories</code></td><td>list of string</td><td>Directories, relative to the output, holding its shared dependencies and staged runtime libraries, for both the <code>bazel-bin</code> and runfiles layouts; <code>.</code> for its own directory. Executables list their shared dependencies; shared libraries only their staged runtime libraries.</td></tr>
 <tr><td><code>macos_deployment_target</code></td><td>optional string</td><td>The C/C++ toolchain's Apple deployment target, when it declares one.</td></tr>
+<tr><td><code>uses_libgcc</code></td><td>bool</td><td>Whether the linker driver takes its compiler runtime from libgcc: true unless the C/C++ toolchain's link flags select <code>-rtlib=compiler-rt</code>.</td></tr>
 </tbody></table>
 </div>
 <p>A template is a plain string with <code>{name}</code> or <code>{name.field}</code> placeholders. An
@@ -292,7 +345,7 @@ adds or removes them with <code>features = ["name"]</code> or <code>features = [
 <code>--features</code> applies to every target. The effective set is also forwarded to
 the C/C++ toolchain.</p>
 <div class="table-wrapper"><table><thead><tr><th>Feature</th><th>Effect</th></tr></thead><tbody>
-<tr><td><code>static_libgcc</code> (<code>@rules_ada//ada/toolchains/features:static_libgcc</code>)</td><td>Passes <code>-static-libgcc</code> to every link. While it is disabled the rules stage the toolchain's <code>dynamic_runtime_lib</code> beside the output. Enabled by default by every hermetic toolchain.</td></tr>
+<tr><td><code>static_libgcc</code> (<code>@rules_ada//ada/toolchains/features:static_libgcc</code>)</td><td>Passes <code>-static-libgcc</code> to every link, except through a C/C++ toolchain that links with compiler-rt, where there is no libgcc to choose. While it is disabled the rules stage the toolchain's <code>dynamic_runtime_lib</code> beside the output. Enabled by default by every hermetic toolchain.</td></tr>
 <tr><td><code>static_linking_mode</code>, <code>dynamic_linking_mode</code></td><td>Derived from <code>linkstatic</code> and <code>--dynamic_mode</code> exactly as <code>cc_binary</code> does and requested for forward compatibility. No shipped argument depends on them yet: the hermetic GNAT runtime is static only.</td></tr>
 </tbody></table>
 </div>
@@ -314,6 +367,7 @@ every one of them reversible for a custom toolchain or a target.</p>
 <tr><td>Driver rpaths on macOS</td><td>absolute paths to the toolchain's <code>lib/</code> directories</td><td><code>-nodefaultrpaths</code>, rpaths only relative to the output</td><td>Absolute paths are neither reproducible nor relocatable.</td></tr>
 <tr><td>Binder-generated linker options</td><td>taken from the binder output, including absolute paths</td><td>scrubbed; the toolchain's args list the runtime libraries explicitly</td><td>Reproducibility.</td></tr>
 <tr><td>Deployment target on macOS</td><td>the driver's default (the release GNAT was built on)</td><td>the C/C++ toolchain's <code>-mmacosx-version-min</code></td><td>Keeps Ada and C/C++ objects consistent and silences linker warnings; drop <code>darwin:macos_deployment_target</code> to get gnatlink's behaviour.</td></tr>
+<tr><td>Linker driver on Linux</td><td>GNAT's <code>gcc</code>, against the build machine's C library</td><td>the C/C++ toolchain's driver and link flags when one is configured</td><td>One linker, sysroot and C++ runtime for everything in the binary, and no dependency on the build machine beyond what the C/C++ toolchain has. <code>linker_preference = "gnat"</code> restores gnatlink's behaviour.</td></tr>
 </tbody></table>
 </div>
 <h2 id="linking-on-macos"><a class="header" href="#linking-on-macos">Linking on macOS</a></h2>
@@ -400,6 +454,9 @@ toolchain(
     toolchain_type = "@rules_ada//ada:toolchain_type",
 )
 </code></pre>
+<p>With <code>linker_preference</code> unset this toolchain links through the C/C++
+toolchain's driver when there is one; set <code>linker_preference = "gnat"</code> to
+always link with <code>@gnat//:bin/gcc</code>.</p>
 <p>GNU ld scans archives once, so <code>libgnarl.a</code> (which references <code>libgnat.a</code>)
 must come first, as in <code>gnatlink</code>'s own <code>-lgnarl -lgnat</code>. Coverage builds look
 for <code>libgcov.a</code> next to the listed <code>libgcc.a</code>. Anything the shipped link line
@@ -429,6 +486,18 @@ itself, or its own <code>ada_args</code>, instead of <code>link_line</code>.</p>
 <code>dynamic_runtime_lib</code> is staged and carried in runfiles like on any other
 platform, but Windows has no rpath: it is only found if its directory is on
 <code>PATH</code>.</p>
+<h3 id="migrating-from-03x"><a class="header" href="#migrating-from-03x">Migrating from 0.3.x</a></h3>
+<ul>
+<li>Executables and shared libraries are linked by the C/C++ toolchain's
+driver when one is configured (not on the hermetic macOS and Windows
+toolchains). A custom toolchain that depends on GNAT's driver, for
+options only GCC understands or libraries only it finds, sets
+<code>linker_preference = "gnat"</code>.</li>
+<li>A custom link line assembled from the building blocks, rather than a
+shipped <code>link_line</code>, adds <code>@rules_ada//ada/toolchains/args:cc_link_flags</code>
+after its runtime archives, or the C/C++ toolchain's sysroot and linker
+selection are dropped.</li>
+</ul>
 <h3 id="migrating-from-02x"><a class="header" href="#migrating-from-02x">Migrating from 0.2.x</a></h3>
 <ul>
 <li><code>link_flags</code> is gone. Flags move into an <code>ada_args</code> target listed in <code>args</code>
@@ -838,7 +907,7 @@ load("@rules_ada//ada:ada_toolchain.bzl", "ada_toolchain")
 
 ada_toolchain(<a href="ada_toolchain.html#ada_toolchain-name">name</a>, <a href="ada_toolchain.html#ada_toolchain-ada_std">ada_std</a>, <a href="ada_toolchain.html#ada_toolchain-ar">ar</a>, <a href="ada_toolchain.html#ada_toolchain-args">args</a>, <a href="ada_toolchain.html#ada_toolchain-artifact_name_patterns">artifact_name_patterns</a>, <a href="ada_toolchain.html#ada_toolchain-bind_flags">bind_flags</a>, <a href="ada_toolchain.html#ada_toolchain-binder">binder</a>, <a href="ada_toolchain.html#ada_toolchain-compile_flags">compile_flags</a>,
               <a href="ada_toolchain.html#ada_toolchain-compiler">compiler</a>, <a href="ada_toolchain.html#ada_toolchain-compiler_id">compiler_id</a>, <a href="ada_toolchain.html#ada_toolchain-compiler_lib">compiler_lib</a>, <a href="ada_toolchain.html#ada_toolchain-dynamic_runtime_lib">dynamic_runtime_lib</a>, <a href="ada_toolchain.html#ada_toolchain-enabled_features">enabled_features</a>, <a href="ada_toolchain.html#ada_toolchain-gcov">gcov</a>,
-              <a href="ada_toolchain.html#ada_toolchain-known_features">known_features</a>, <a href="ada_toolchain.html#ada_toolchain-static_runtime_lib">static_runtime_lib</a>, <a href="ada_toolchain.html#ada_toolchain-target_triple">target_triple</a>)
+              <a href="ada_toolchain.html#ada_toolchain-known_features">known_features</a>, <a href="ada_toolchain.html#ada_toolchain-linker_preference">linker_preference</a>, <a href="ada_toolchain.html#ada_toolchain-static_runtime_lib">static_runtime_lib</a>, <a href="ada_toolchain.html#ada_toolchain-target_triple">target_triple</a>)
 </pre>
 <p>Defines an Ada toolchain: the GNAT compiler (gcc), binder (gnatbind) and
 archiver (ar), the runtime libraries, and the arguments every action is
@@ -902,6 +971,7 @@ the shipped link lines, features and <code>dynamic_runtime_lib</code>.</p>
 <tr><td style="text-align: left"><a id="ada_toolchain-enabled_features"></a>enabled_features</td><td style="text-align: left"><code>ada_feature</code> targets on by default for every target using this toolchain; each must also be in <code>known_features</code>. A target turns one off with <code>features = ["-name"]</code>.</td><td style="text-align: left"><a href="https://bazel.build/concepts/labels">List of labels</a></td><td style="text-align: left">optional</td><td style="text-align: left"><code>[]</code></td></tr>
 <tr><td style="text-align: left"><a id="ada_toolchain-gcov"></a>gcov</td><td style="text-align: left">The gcov executable for coverage support.</td><td style="text-align: left"><a href="https://bazel.build/concepts/labels">Label</a></td><td style="text-align: left">optional</td><td style="text-align: left"><code>None</code></td></tr>
 <tr><td style="text-align: left"><a id="ada_toolchain-known_features"></a>known_features</td><td style="text-align: left"><code>ada_feature</code> targets the toolchain understands. The arguments of enabled ones are emitted after <code>args</code>, in this order. <code>@rules_ada//ada/toolchains/features:static_libgcc</code> is the one the rules themselves know.</td><td style="text-align: left"><a href="https://bazel.build/concepts/labels">List of labels</a></td><td style="text-align: left">optional</td><td style="text-align: left"><code>[]</code></td></tr>
+<tr><td style="text-align: left"><a id="ada_toolchain-linker_preference"></a>linker_preference</td><td style="text-align: left">Which driver links executables and shared libraries. <code>cc</code> uses the C/C++ toolchain's linker driver and its link flags, so Ada, C/C++ and Rust code in one binary agree on the linker, sysroot and C/C++ runtime; it is an error if no C/C++ toolchain is configured. <code>gnat</code> always uses <code>compiler</code>. Unset prefers the C/C++ toolchain and falls back to <code>compiler</code> when there is none or it is MSVC, which cannot link GNAT objects.</td><td style="text-align: left">String</td><td style="text-align: left">optional</td><td style="text-align: left"><code>""</code></td></tr>
 <tr><td style="text-align: left"><a id="ada_toolchain-static_runtime_lib"></a>static_runtime_lib</td><td style="text-align: left">Runtime archives linked, in this order, after the dependency libraries into every executable and (on Windows) shared library: <code>libgnarl.a</code> first, then <code>libgnat.a</code>, <code>libgcc.a</code>, and <code>libatomic.a</code> where needed. GNU ld scans archives once, so the order matters.</td><td style="text-align: left"><a href="https://bazel.build/concepts/labels">List of labels</a></td><td style="text-align: left">optional</td><td style="text-align: left"><code>[]</code></td></tr>
 <tr><td style="text-align: left"><a id="ada_toolchain-target_triple"></a>target_triple</td><td style="text-align: left">GCC target triple (e.g., 'aarch64-apple-darwin24.6.0', 'x86_64-pc-linux-gnu').</td><td style="text-align: left">String</td><td style="text-align: left">optional</td><td style="text-align: left"><code>""</code></td></tr>
 </tbody></table>
@@ -913,8 +983,8 @@ load("@rules_ada//ada:ada_toolchain.bzl", "AdaToolchainInfo")
 
 AdaToolchainInfo(<a href="ada_toolchain.html#AdaToolchainInfo-ada_std">ada_std</a>, <a href="ada_toolchain.html#AdaToolchainInfo-ar">ar</a>, <a href="ada_toolchain.html#AdaToolchainInfo-args">args</a>, <a href="ada_toolchain.html#AdaToolchainInfo-args_files">args_files</a>, <a href="ada_toolchain.html#AdaToolchainInfo-artifact_name_patterns">artifact_name_patterns</a>, <a href="ada_toolchain.html#AdaToolchainInfo-bind_flags">bind_flags</a>, <a href="ada_toolchain.html#AdaToolchainInfo-binder">binder</a>,
                  <a href="ada_toolchain.html#AdaToolchainInfo-compile_flags">compile_flags</a>, <a href="ada_toolchain.html#AdaToolchainInfo-compiler">compiler</a>, <a href="ada_toolchain.html#AdaToolchainInfo-compiler_id">compiler_id</a>, <a href="ada_toolchain.html#AdaToolchainInfo-compiler_lib">compiler_lib</a>, <a href="ada_toolchain.html#AdaToolchainInfo-dynamic_runtime_lib">dynamic_runtime_lib</a>,
-                 <a href="ada_toolchain.html#AdaToolchainInfo-enabled_features">enabled_features</a>, <a href="ada_toolchain.html#AdaToolchainInfo-gcov">gcov</a>, <a href="ada_toolchain.html#AdaToolchainInfo-known_features">known_features</a>, <a href="ada_toolchain.html#AdaToolchainInfo-label">label</a>, <a href="ada_toolchain.html#AdaToolchainInfo-process_wrapper">process_wrapper</a>, <a href="ada_toolchain.html#AdaToolchainInfo-static_runtime_lib">static_runtime_lib</a>,
-                 <a href="ada_toolchain.html#AdaToolchainInfo-target_triple">target_triple</a>)
+                 <a href="ada_toolchain.html#AdaToolchainInfo-enabled_features">enabled_features</a>, <a href="ada_toolchain.html#AdaToolchainInfo-gcov">gcov</a>, <a href="ada_toolchain.html#AdaToolchainInfo-known_features">known_features</a>, <a href="ada_toolchain.html#AdaToolchainInfo-label">label</a>, <a href="ada_toolchain.html#AdaToolchainInfo-linker_preference">linker_preference</a>, <a href="ada_toolchain.html#AdaToolchainInfo-process_wrapper">process_wrapper</a>,
+                 <a href="ada_toolchain.html#AdaToolchainInfo-static_runtime_lib">static_runtime_lib</a>, <a href="ada_toolchain.html#AdaToolchainInfo-target_triple">target_triple</a>)
 </pre>
 <p>Information about a configured Ada toolchain.</p>
 <p><strong>FIELDS</strong></p>
@@ -935,6 +1005,7 @@ AdaToolchainInfo(<a href="ada_toolchain.html#AdaToolchainInfo-ada_std">ada_std</
 <tr><td style="text-align: left"><a id="AdaToolchainInfo-gcov"></a>gcov</td><td style="text-align: left">File: The gcov executable for coverage, or None.</td></tr>
 <tr><td style="text-align: left"><a id="AdaToolchainInfo-known_features"></a>known_features</td><td style="text-align: left">tuple[AdaFeatureInfo]: Features the toolchain understands, in the order their arguments are emitted.</td></tr>
 <tr><td style="text-align: left"><a id="AdaToolchainInfo-label"></a>label</td><td style="text-align: left">Label: The label of the toolchain target.</td></tr>
+<tr><td style="text-align: left"><a id="AdaToolchainInfo-linker_preference"></a>linker_preference</td><td style="text-align: left">str: Which driver links executables and shared libraries: <code>cc</code> (the C/C++ toolchain's), <code>gnat</code> (the Ada compiler) or empty to prefer the C/C++ toolchain when one that can link GNAT objects is configured.</td></tr>
 <tr><td style="text-align: left"><a id="AdaToolchainInfo-process_wrapper"></a>process_wrapper</td><td style="text-align: left">File: The process wrapper executable for build actions.</td></tr>
 <tr><td style="text-align: left"><a id="AdaToolchainInfo-static_runtime_lib"></a>static_runtime_lib</td><td style="text-align: left">list[File]: Runtime archives in link order (libgnarl.a, libgnat.a, libgcc.a, ...), linked into executables and Windows shared libraries after the dependency libraries.</td></tr>
 <tr><td style="text-align: left"><a id="AdaToolchainInfo-target_triple"></a>target_triple</td><td style="text-align: left">str: GCC target triple (e.g., 'aarch64-apple-darwin24.6.0', 'x86_64-pc-linux-gnu'). Informational; no rule behaviour depends on it.</td></tr>
