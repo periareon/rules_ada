@@ -3,8 +3,9 @@
 Toolchains come from https://github.com/periareon/hermetic-gnat.  Each of its
 releases (tag YYYY.MM.DD or YYYY.MM.DD.N) is one build of the recipe and contains one
 archive per platform for every GCC version it supports, named
-gnat-<arch>-<os>-<gcc>.tar.gz.  rules_ada tracks exactly one such release:
-by default the newest, or the one named with --release.
+gnat-<arch>-<os>-<gcc>.tar.zst (.tar.gz in releases before 2026.12.04).
+rules_ada tracks exactly one such release: by default the newest, or the one
+named with --release.
 """
 
 import argparse
@@ -29,8 +30,12 @@ RELEASES_API = (
 RELEASE_TAG_REGEX = re.compile(r"^(\d{4})\.(\d{2})\.(\d{2})(?:\.(\d+))?$")
 
 ASSET_REGEX = re.compile(
-    r"^gnat-(x86_64|aarch64)-(linux|darwin|windows64)-(\d+\.\d+\.\d+)\.tar\.gz$"
+    r"^gnat-(x86_64|aarch64)-(linux|darwin|windows64)-(\d+\.\d+\.\d+)\.tar\.(zst|gz)$"
 )
+
+# Archive extensions in order of preference, for a release that ships a
+# toolchain in more than one format.
+ARCHIVE_EXTENSIONS = ("zst", "gz")
 
 PLATFORM_MAP = {
     ("x86_64", "linux"): "linux-x86_64",
@@ -164,19 +169,29 @@ def collect_versions(release: dict) -> dict[str, dict[str, dict[str, str]]]:
     for asset in release["assets"]:
         name = asset["name"]
         dl_url = asset["browser_download_url"]
-        if name.endswith(".tar.gz.sha256"):
+        if name.endswith(".sha256"):
             sha256_assets[name.removesuffix(".sha256")] = dl_url
-        elif name.endswith(".tar.gz"):
+        elif ASSET_REGEX.match(name):
             asset_map[name] = dl_url
 
+    # Most preferred format first, so it claims the platform.
+    asset_names = sorted(
+        asset_map,
+        key=lambda name: (
+            ARCHIVE_EXTENSIONS.index(ASSET_REGEX.match(name).group(4)),
+            name,
+        ),
+    )
+
     versions: dict[str, dict[str, dict[str, str]]] = {}
-    for asset_name, download_url in sorted(asset_map.items()):
-        m = ASSET_REGEX.match(asset_name)
-        if not m:
-            continue
-        arch, os_name, gcc_version = m.groups()
+    for asset_name in asset_names:
+        download_url = asset_map[asset_name]
+        arch, os_name, gcc_version, extension = ASSET_REGEX.match(asset_name).groups()
         platform_key = PLATFORM_MAP.get((arch, os_name))
         if not platform_key:
+            continue
+        if platform_key in versions.get(gcc_version, {}):
+            logging.debug("  Skipping %s (have a preferred format)", asset_name)
             continue
         sha256_url = sha256_assets.get(asset_name)
         if not sha256_url:
@@ -187,7 +202,7 @@ def collect_versions(release: dict) -> dict[str, dict[str, dict[str, str]]]:
             continue
         versions.setdefault(gcc_version, {})[platform_key] = {
             "url": download_url,
-            "strip_prefix": asset_name.removesuffix(".tar.gz"),
+            "strip_prefix": asset_name.removesuffix(f".tar.{extension}"),
             "integrity": integrity(hex_hash),
         }
         logging.debug("  %s %s -> %s", gcc_version, platform_key, asset_name)
