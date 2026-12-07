@@ -5,6 +5,7 @@ load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load(":actions.bzl", "ACTIONS")
 load(":args_expansion.bzl", "expand_args")
 load(":features.bzl", "STATIC_LIBGCC", "ada_features")
+load(":toolchain.bzl", "TOOLCHAIN_TYPE")
 load(":toolchain_config.bzl", "artifact_name")
 
 def _toolchain_args(ada_toolchain, action, variables, extra_args = []):
@@ -87,6 +88,7 @@ def _compile_interface(
 
     actions.run(
         executable = process_wrapper,
+        toolchain = TOOLCHAIN_TYPE,
         arguments = [args],
         inputs = depset(
             direct = [compiler, spec] + sibling_sources,
@@ -187,6 +189,7 @@ def _compile_full(
 
     actions.run(
         executable = process_wrapper,
+        toolchain = TOOLCHAIN_TYPE,
         arguments = [args],
         inputs = depset(
             direct = direct_inputs,
@@ -301,6 +304,7 @@ def _bind(
 
     actions.run(
         executable = process_wrapper,
+        toolchain = TOOLCHAIN_TYPE,
         arguments = [args],
         inputs = depset(
             direct = [binder, compiler] + all_ali_files + transitive_sources,
@@ -399,6 +403,7 @@ def _bind_library(
 
     actions.run(
         executable = process_wrapper,
+        toolchain = TOOLCHAIN_TYPE,
         arguments = [args],
         inputs = depset(
             direct = [binder, compiler] + unit_ali_files,
@@ -604,6 +609,7 @@ def _archive(
 
         actions.run(
             executable = process_wrapper,
+            toolchain = TOOLCHAIN_TYPE,
             arguments = [args],
             inputs = depset([ar] + objects, transitive = [ada_toolchain.compiler_lib, ada_toolchain.args_files]),
             outputs = [archive],
@@ -628,6 +634,7 @@ def _archive(
 
         actions.run(
             executable = process_wrapper,
+            toolchain = TOOLCHAIN_TYPE,
             arguments = [args],
             tools = cc_toolchain.all_files,
             inputs = depset(objects, transitive = [ada_toolchain.compiler_lib, ada_toolchain.args_files]),
@@ -784,6 +791,7 @@ def _link(
 
     actions.run(
         executable = ada_toolchain.process_wrapper,
+        toolchain = TOOLCHAIN_TYPE,
         arguments = [args],
         inputs = depset(
             [compiler] + objects + [lib.file for lib in dep_inputs.libs] +
