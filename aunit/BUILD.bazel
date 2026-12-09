@@ -1,0 +1,5 @@
+alias(
+    name = "aunit",
+    actual = "@aunit",
+    visibility = ["//visibility:public"],
+)
