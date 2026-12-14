@@ -26,6 +26,7 @@ bazel test //:your_test
 - Coverage support via `bazel coverage`
 - Interop with C/C++/Rust via `CcInfo`
 - Hermetic GNAT toolchains, registered automatically (see [Toolchains](./toolchains.md))
+- Unit testing with AUnit (see [AUnit](./aunit.md))
 
 ## Example
 

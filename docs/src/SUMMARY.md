@@ -6,6 +6,7 @@
 
 - [Toolchains](./toolchains.md)
 - [Runfiles](./runfiles.md)
+- [AUnit](./aunit.md)
 - [Rules](./rules.md)
 
   - [ada_args](./ada_args.md)

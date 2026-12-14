@@ -1,0 +1,53 @@
+load("//ada:defs.bzl", "ada_library", "ada_test")
+
+ada_library(
+    name = "math",
+    srcs = [
+        "math.adb",
+        "math.ads",
+    ],
+)
+
+ada_library(
+    name = "math_tests",
+    srcs = [
+        "math_tests.adb",
+        "math_tests.ads",
+    ],
+    deps = [
+        ":math",
+        "//aunit",
+    ],
+)
+
+ada_test(
+    name = "aunit_test",
+    srcs = ["aunit_test.adb"],
+    deps = [
+        ":math_tests",
+        "//aunit",
+    ],
+)
+
+# A suite with a failing assertion: the test passes when AUnit records that
+# failure and its message.
+ada_library(
+    name = "failing_tests",
+    srcs = [
+        "failing_tests.adb",
+        "failing_tests.ads",
+    ],
+    deps = [
+        ":math",
+        "//aunit",
+    ],
+)
+
+ada_test(
+    name = "aunit_failure_test",
+    srcs = ["aunit_failure_test.adb"],
+    deps = [
+        ":failing_tests",
+        "//aunit",
+    ],
+)

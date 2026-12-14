@@ -1,0 +1,24 @@
+load("@rules_ada//ada:defs.bzl", "ada_library")
+
+# Mirrors the source selection of AUnit's `lib/gnat/aunit.gpr` for the full
+# (native) runtime: full exceptions, calendar, native memory and file IO.
+ada_library(
+    name = "aunit",
+    srcs = glob([
+        "include/aunit/containers/*.adb",
+        "include/aunit/containers/*.ads",
+        "include/aunit/framework/*.adb",
+        "include/aunit/framework/*.ads",
+        "include/aunit/framework/calendar/*.adb",
+        "include/aunit/framework/calendar/*.ads",
+        "include/aunit/framework/fileio/*.ads",
+        "include/aunit/framework/fullexception/*.adb",
+        "include/aunit/framework/nativememory/*.adb",
+        "include/aunit/reporters/*.adb",
+        "include/aunit/reporters/*.ads",
+    ]),
+    # `AUnit.Run`, `AUnit.Test_Caller` and `Ada_Containers.AUnit_Lists` are
+    # generics instantiated by the consumer's test code.
+    exports_bodies = True,
+    visibility = ["//visibility:public"],
+)
