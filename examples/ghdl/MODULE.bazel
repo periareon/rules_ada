@@ -14,7 +14,7 @@ local_path_override(
     path = "../..",
 )
 
-bazel_dep(name = "ghdl", version = "6.0.0.bcr.5")
+bazel_dep(name = "ghdl", version = "6.0.0.bcr.6")
 bazel_dep(name = "platforms", version = "1.1.0")
 
 # Needed for toolchain resolution
